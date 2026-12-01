@@ -2,7 +2,7 @@
 """Content model for the Enviro Garden Care & Odd Jobs website.
 
 Keyword targets, meta titles, H1s and FAQ structure come from the Local
-Service Pro SEO research (build/seo-research-source.html, 4 Sep 2026).
+Service Pro SEO research (kept in Sales Brain, 4 Sep 2026).
 
 Copy amendments from the client's review are applied per the Change Doc
 (Google Sheet "Change Doc - Enviro Garden Care & Odd Jobs", rows 7-94,

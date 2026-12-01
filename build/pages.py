@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Page bodies. Copy follows the SEO research spec in build/seo-research-source.html."""
+"""Page bodies. Copy follows the approved SEO research strategy (kept in Sales Brain)."""
 
 from data import (SITE, BIZ, IMG, SERVICES, ALL_SUBURBS, HOME_FAQS, CITABLE, CITABLE_ABOUT, GOOGLE_RATING, REVIEWS,
                   GALLERY_HOME, GALLERY_ABOUT, GALLERY_BY_SERVICE, PRICE, FREQ)
