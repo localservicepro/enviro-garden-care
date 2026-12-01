@@ -107,7 +107,7 @@ def home():
         ck=icon("check", "icon icon--sm icon--tick"),
         ph=icon("phone", "icon icon--sm"), gbp=BIZ["gbp"],
         stars="".join(icon("star", "icon icon--star") for _ in range(5)),
-        form=quote_form("hero-quote", compact=True,
+        form=quote_form("hero-quote", compact=True, source_page=page_url(),
                         heading="Free estimate in your inbox"),
         marq="".join('<span>%s</span>' % s for s in ALL_SUBURBS))
 
@@ -505,7 +505,7 @@ def service_page(svc):
         </div>
       </div>
     </aside>""".format(
-        form=quote_form("svc-quote", compact=True,
+        form=quote_form("svc-quote", compact=True, source_page=svc_url(svc["slug"]),
                         preselect=svc["name"] if plain(svc["name"]) in [
                             "Lawn Mowing", "Acreage & Ride-On Mowing"] else None,
                         heading="Free estimate for " + plain(svc["name"]).lower()),
@@ -616,7 +616,7 @@ def contact():
       </div>
     </aside>
   </div>
-</section>""".format(form=quote_form("contact-quote",
+</section>""".format(form=quote_form("contact-quote", source_page=page_url("contact"),
                                      heading="Request a free estimate"),
                      ph=icon("phone"), ml=icon("mail"), pin=icon("pin"), clock=icon("clock", "icon icon--sm"),
                      tel=TEL, phone=PHONE, email=BIZ["email"],

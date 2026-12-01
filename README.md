@@ -56,9 +56,9 @@ python3 build/check.py     # validates the output (must exit 0)
 | `build/tests/` | Browser checks (see its README) |
 
 `check.py` enforces: valid JSON-LD, one `<h1>` per page, no broken internal links,
-no duplicate titles/descriptions/canonicals, alt text on every image, the tracking
-script exactly once per page, map embeds on home/about/contact, every form action
-pointing at `/thank-you/`, sitemap coverage, and keyword placement in
+no duplicate titles/descriptions/canonicals, alt text on every image, no CRM tracking script or old lead route,
+map embeds on home/about/contact, every form posting multipart to the Sales Brain lead endpoint
+with every field, sitemap coverage, and keyword placement in
 title / H1 / first 100 words. It also asserts that **no link, asset or form action
 exposes a `.html` extension** (only `/404.html` is allowed) and that every internal
 reference is root-relative and resolves to a real file.
@@ -198,69 +198,43 @@ in the whole research and deserves a page — confirm before using the badge.
 
 ## ⚠️ Before launch
 
-### 1. Lead capture — two paths, one form
+### 1. Lead capture — through Sales Brain (switched over 1 Dec 2026)
 
-Every quote form is `method="post" action="/api/quote"`. With JavaScript running the
-submit is intercepted and sent as JSON to **`api/quote.js`**, a Vercel serverless
-function that upserts the contact into GHL and uploads the photos into the **Job
-Photos** file field. Full details, env vars and the iPhone test are in
-[`api/README.md`](api/README.md). No Zapier, no webhook, no npm dependencies.
+Every quote form posts `multipart/form-data` to Sales Brain's lead endpoint
+(`LEAD_FORM["action"]` in `build/data.py`). Sales Brain saves the lead and puts it into
+the client's GoHighLevel through its own connection (fields mapped, Lead Source and
+contact source set, photos attached). There is **no GHL tracking script, no GHL form
+embed and no serverless function** on this site any more: `api/quote.js`,
+`api/README.md`, `scripts/list-custom-fields.mjs` and `build/tests/quote.test.js` were
+removed so each enquiry reaches the CRM once. `check.py` fails the build if any of them
+come back.
 
-The **GHL external-tracking script** still sees the same submit event (the handler
-never calls `stopPropagation()`), so the text fields are captured twice — belt and
-braces. The redirect to `/thank-you/` waits for the API response plus
-`CAPTURE_GRACE_MS` (900ms) so neither path is cut off by the unload.
+With JS, `assets/js/main.js` validates with visible messages, shrinks the photos to
+1600px JPEG, sends the same `FormData` by `fetch()` with `Accept: application/json` and
+then goes to `/thank-you/?name=<first name>`. On a network error it falls back to a
+normal form post. Without JS the browser posts the form and the endpoint redirects to
+the hidden `redirect` field (`https://envirogardencare.com.au/thank-you/`).
 
-Input `name` attributes are the GHL contact field keys exactly:
+Each form also carries hidden `source_page` (the page path) and the honeypot `_hp_url`
+(off-screen, `tabindex="-1"`, judged by Sales Brain).
 
-| Form label | `name` attribute | GHL merge field |
-|---|---|---|
-| Name | `full_name` | `{{contact.full_name}}` |
-| Email | `email` | `{{contact.email}}` |
-| Phone | `phone` | `{{contact.phone}}` |
-| Property Address | `property_address` | `{{contact.property_address}}` |
-| Property Size | `property_size` | `{{contact.property_size}}` |
-| Service Needed | `service_needed` | `{{contact.service_needed}}` |
-| Job Type *(CD r83)* | `job_type` | `{{contact.job_type}}` |
-| Photos of the property *(CD r20)* | `property_photos` | `{{contact.property_photo}}` (file field, via the API) |
-| Job Notes | `job_notes` | `{{contact.job_notes}}` |
+Field names, labels and choices are unchanged:
 
-Each field also carries `data-ghl="{{contact.…}}"` so the mapping is readable in the
-markup. The server-side mapping lives in the `FIELDS` object at the top of
-`api/quote.js` — change it there, not in the templates.
+| Form label | `name` attribute |
+|---|---|
+| Name | `full_name` |
+| Email | `email` |
+| Phone | `phone` |
+| Property Address | `property_address` |
+| Property Size | `property_size` |
+| Service Needed | `service_needed` |
+| Job Type *(CD r83)* | `job_type` |
+| Photos of the property *(CD r20)* | `photos` (files, up to 6) |
+| Job Notes | `job_notes` |
 
-**Photos.** Up to 6, resized in the browser (1600px longest side, JPEG q0.82, ~3 MB
-total) before they are sent as base64 — that keeps the request under Vercel's 4.5 MB
-cap and turns iPhone HEIC into JPEG, which GHL accepts. The server re-checks type by
-magic bytes and size. Contact first, photos second: a failed upload still returns
-`ok:true` with `photoError:true`, so a bad image never loses a lead.
-
-**Spam.** A visually hidden trap field (`egc_trap`, labelled "Leave this empty",
-off-screen, not `display:none`) and a minimum fill time (`_t`, stamped at render). Both
-are judged on the **server only**; a skipped submission still gets `/thank-you/` and is
-recorded on `/api/quote?check`. The trap's name and label deliberately match nothing
-browser autofill knows: it used to be `company_website`, and Chrome filled it with the
-visitor's saved company name, so real enquiries were silently dropped as spam.
-
-**No-JS fallback.** The native urlencoded POST hits the same function, which upserts the
-text fields and answers `303 → /thank-you/`. Nothing ever lands in the URL.
-
-**Two things in `assets/js/main.js` exist to keep capture working. Don't "tidy" them away:**
-
-- the submit handler never calls `stopPropagation()` on a genuine submit;
-- `goToThankYou()` always navigates to `/thank-you/`, never to the form's `action`
-  (that is the API — a GET on it is a 405).
-
-Load order matters and is already correct: the tracking script is a plain
-(non-deferred) tag at the end of `<body>`, and `main.js` is deferred, so the tracker
-registers its listeners first.
-
-**Deploy checklist:** `GHL_LOCATION_ID` and `GHL_PIT_TOKEN` set in the Vercel project
-(done, per client). `GHL_JOB_PHOTOS_FIELD_ID` may hold the Job Photos field's ID *or* its
-key `contact.property_photo`, or be left unset: the function finds the contact field's ID
-itself. Photos land in the **property photo** field ({{contact.property_photo}}, file upload, Contact
-folder). After any change to these settings, **redeploy**, since Vercel only applies env
-changes to new deployments. Then do the iPhone test in `api/README.md`.
+The Search Console verification tag, GA4 and the `generate_lead` event on `/thank-you/`
+(Sales Brain's analytics block) now live in `SB_ANALYTICS` in `build/data.py`, so a
+rebuild keeps them on every page.
 
 ### 2. Trading hours — confirmed 29 Sep
 
@@ -359,13 +333,8 @@ before/after; at 1440px both halves show in its tile.
 
 ## Tracking
 
-The GoHighLevel tracking script is installed once on every page, immediately before
-`</body>`:
-
-```html
-<script src="https://link.msgsndr.com/js/external-tracking.js"
-        data-tracking-id="tk_5bee5316dafc4ac09c8e0e20ec24e0e4"></script>
-```
+No CRM tracking script. Leads reach GoHighLevel through Sales Brain (see Lead capture);
+the chat widget is added by Sales Brain.
 
 Still to add at launch: Google Search Console (the existing verification tag on the old
 site can be reused), GA4 with call and form conversions, and Bing Webmaster Tools.

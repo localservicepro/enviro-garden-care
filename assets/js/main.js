@@ -7,22 +7,17 @@
   /* -----------------------------------------------------------------------
      LEAD CAPTURE
 
-     The quote form POSTs JSON to /api/quote (Vercel function, api/quote.js),
-     which upserts the contact in GoHighLevel and uploads the photos into the
-     Job Photos custom field. Photos are resized here first: canvas, 1600px
-     longest side, JPEG 0.82, max 6, ~3.2 MB total — Vercel caps bodies at
-     4.5 MB, and the re-encode turns an iPhone HEIC into a JPEG GHL accepts.
-
-     The GHL tracking script also listens for the submit event (attribution +
-     a second capture of the text fields). Two things keep that working:
-       1. never stopPropagation() on submit;
-       2. the redirect waits for the API call and a short grace period, so
-          nothing is cancelled by the unload.
+     Every quote form posts (multipart/form-data) to its own action: Sales
+     Brain's lead endpoint, which saves the lead and puts it into the client's
+     GHL (fields mapped, photos attached). With JS the same FormData is sent
+     by fetch with Accept: application/json, photos shrunk first (canvas,
+     1600px longest side, JPEG 0.82, max 6), then the visitor goes to
+     /thank-you/?name=<first name>. Without JS, or on a network error, the
+     browser posts the form itself and the endpoint redirects to the hidden
+     `redirect` field (/thank-you/).
      ----------------------------------------------------------------------- */
-  var QUOTE_ENDPOINT = '/api/quote';
   var THANK_YOU = '/thank-you/';
-  var CAPTURE_GRACE_MS = 900;
-  var API_TIMEOUT_MS = 25000;
+  var API_TIMEOUT_MS = 30000;
   var PHOTO = { maxFiles: 6, maxSide: 1600, quality: 0.82, totalBytes: 3.0 * 1024 * 1024, fileBytes: 1.4 * 1024 * 1024 };
 
   var root = document.documentElement;
@@ -183,9 +178,11 @@
     return firstBad;
   }
 
-  function goToThankYou(form, delay) {
-    var target = THANK_YOU; // never the form action — that is the API
-    window.setTimeout(function () { window.location.assign(target); }, delay || 0);
+  function goToThankYou(form) {
+    var nameField = form.querySelector('[name="full_name"]');
+    var first = nameField ? (nameField.value || '').trim().split(/\s+/)[0] : '';
+    try { if (first) sessionStorage.setItem('egc-first-name', first); } catch (e) {}
+    window.location.assign(THANK_YOU + (first ? '?name=' + encodeURIComponent(first) : ''));
   }
 
   /* ---------- Photos: resize in the browser ------------------------------ */
@@ -292,55 +289,50 @@
   }
 
   /* ---------- Submit ------------------------------------------------------ */
-  function payloadOf(form, photoInput) {
-    var data = {};
-    $$('[name]', form).forEach(function (c) {
-      if (c.type === 'file') return;   // photos go separately, resized
-      data[c.name] = (c.value || '').trim();
-    });
-    data._t = Number(data._t) || 0;
-    data.photos = (photoInput && photoInput._resized || []).map(function (r) {
-      return { name: r.name, type: r.type, data: r.dataUrl };
-    });
-    data.page_url = window.location.href;
-    return data;
+  function dataUrlToBlob(dataUrl) {
+    var parts = dataUrl.split(',');
+    var bin = atob(parts[1]);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/jpeg' });
   }
 
-  function postQuote(data) {
+  // The form's own fields as multipart FormData; the photos are swapped for
+  // the shrunk JPEGs (unreadable ones are left out, as the picker says).
+  function formDataOf(form, photoInput) {
+    var fd = new FormData(form);
+    if (photoInput && photoInput.name) {
+      fd.delete(photoInput.name);
+      (photoInput._resized || []).forEach(function (r) {
+        var base = String(r.name || 'photo').replace(/\.[^.]*$/, '') || 'photo';
+        fd.append(photoInput.name, dataUrlToBlob(r.dataUrl), base + '.jpg');
+      });
+    }
+    return fd;
+  }
+
+  function postQuote(form, fd) {
     var ctrl = window.AbortController ? new AbortController() : null;
     var timer = ctrl && window.setTimeout(function () { ctrl.abort(); }, API_TIMEOUT_MS);
-    return fetch(QUOTE_ENDPOINT, {
+    return fetch(form.action, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
+      headers: { Accept: 'application/json' },
+      body: fd,
       signal: ctrl ? ctrl.signal : undefined
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
-        return { status: r.status, body: j };
+        return { status: r.status, ok: r.ok, body: j };
       });
     }).finally(function () { if (timer) window.clearTimeout(timer); });
   }
 
   $$('.quote__form').forEach(function (form) {
     var photoInput = setupPhotos(form);
-
-    // Honeypot — visually hidden (not display:none), bots fill it, humans never see it.
-    var pot = document.createElement('div');
-    pot.setAttribute('aria-hidden', 'true');
-    pot.style.cssText = 'position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden';
-    // Name and label must not look like anything autofill knows; see TRAP_FIELD in api/quote.js.
-    pot.innerHTML = '<label>Leave this empty<input type="text" name="egc_trap" tabindex="-1" autocomplete="off" data-lpignore="true" data-1p-ignore></label>';
-    form.appendChild(pot);
-
-    // Minimum fill time — stamped when the page renders, checked server-side.
-    var stamp = document.createElement('input');
-    stamp.type = 'hidden';
-    stamp.name = '_t';
-    stamp.value = String(Date.now());
-    form.appendChild(stamp);
-
     var errorBox = $('.quote__error', form);
     var button = form.querySelector('button[type="submit"]');
+
+    // JS shows its own visible messages; without JS the browser validates.
+    form.noValidate = true;
 
     function fail(message) {
       form.classList.remove('is-sending');
@@ -360,30 +352,25 @@
         return;
       }
 
-      // The spam trap is judged on the server (api/quote.js), which logs every
-      // skip on its check page. Judging it here as well dropped real people
-      // silently when autofill filled the old trap.
-
       if (button) button.classList.add('is-sending');
       form.classList.add('is-sending');
 
-      // Tracker still receives this submit event (no stopPropagation). Wait
-      // for the API and a grace period before navigating.
-      var grace = new Promise(function (r) { window.setTimeout(r, CAPTURE_GRACE_MS); });
-      var ready = (photoInput && photoInput._pending) || Promise.resolve();
-      var api = ready.catch(function () {}).then(function () { return postQuote(payloadOf(form, photoInput)); });
+      if (!window.fetch || !window.FormData) { HTMLFormElement.prototype.submit.call(form); return; }
 
-      Promise.all([grace, api]).then(function (results) {
-        var r = results[1];
-        if (r.status >= 200 && r.status < 300 && r.body && r.body.ok) {
+      var ready = (photoInput && photoInput._pending) || Promise.resolve();
+      ready.catch(function () {}).then(function () {
+        return postQuote(form, formDataOf(form, photoInput));
+      }).then(function (r) {
+        if (r.ok && !(r.body && r.body.ok === false)) {
           goToThankYou(form);
-        } else if (r.status === 400) {
+        } else if (r.status === 400 || r.status === 422) {
           fail('Something in the form did not look right — please check your phone number and try again.');
         } else {
           fail('We could not send that just now. Please try again, or call ' + (form.querySelector('.quote__alt a') || {}).textContent + '.');
         }
       }).catch(function () {
-        fail('We could not send that just now. Please try again, or call us.');
+        // Network error: let the browser post the form itself (it lands on /thank-you/).
+        HTMLFormElement.prototype.submit.call(form);
       });
     });
 

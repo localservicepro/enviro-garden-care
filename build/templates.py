@@ -3,7 +3,7 @@
 
 import json
 import re
-from data import (SITE, BIZ, MAP_EMBED, TRACKING_ID, IMG, SERVICES, ALL_SUBURBS,
+from data import (SITE, BIZ, MAP_EMBED, LEAD_FORM, SB_ANALYTICS, IMG, SERVICES, ALL_SUBURBS,
                   AREA_GROUPS, FORM_FIELDS, CITABLE, PRICE, RANGE, RANGE_TAIL)
 
 
@@ -196,7 +196,7 @@ def head(page):
     return """<!DOCTYPE html>
 <html lang="en-AU">
 <head>
-<meta charset="utf-8">
+{sb_analytics}<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{desc}">
@@ -228,7 +228,7 @@ def head(page):
 </head>
 <body class="{body_class}">
 <a class="skip" href="#main">Skip to content</a>
-""".format(title=page["title"], desc=page["desc"], canonical=page["canonical"],
+""".format(sb_analytics=SB_ANALYTICS, title=page["title"], desc=page["desc"], canonical=page["canonical"],
            og_image=SITE + page.get("og_image", IMG["hero"]),
            favicon=IMG["favicon"], touch_icon=IMG["touch_icon"],
            og_type=page.get("og_type", "website"),
@@ -358,7 +358,6 @@ def footer():
   {ph_icon}<span>Call {phone}</span><em>Free estimate · Mon–Sat</em>
 </a>
 <script src="/assets/js/main.js" defer></script>
-<script src="https://link.msgsndr.com/js/external-tracking.js" data-tracking-id="{track}"></script>
 </body>
 </html>
 """.format(biz=BIZ["name"], logo=IMG["logo_icon"], svc=svc_links, areas=areas,
@@ -370,13 +369,13 @@ def footer():
            citable=("A Pimpama-based, family-owned lawn mowing and garden maintenance business "
                     "servicing the Northern Gold Coast from Parkwood to Windaroo and all "
                     "suburbs in between."),
-           track=TRACKING_ID, ph_icon=icon("phone", "icon icon--sm"))
+           ph_icon=icon("phone", "icon icon--sm"))
 
 
 # --------------------------------------------------------------------------
 # Components
 # --------------------------------------------------------------------------
-def quote_form(form_id="quote-form", compact=False, preselect=None, heading=None):
+def quote_form(form_id="quote-form", compact=False, preselect=None, heading=None, source_page="/"):
     rows = []
     for name, label, merge, kind, required, placeholder, options in FORM_FIELDS:
         req = ' required' if required else ''
@@ -390,16 +389,13 @@ def quote_form(form_id="quote-form", compact=False, preselect=None, heading=None
             control = ('<select id="%s-%s" name="%s" data-ghl="%s"%s>%s</select>'
                        % (form_id, name, name, merge, req, "".join(opts)))
         elif kind == "file":
-            # CD r20. Photos are resized in the browser and sent to /api/quote,
-            # which uploads them into the photo field in GHL. Deliberately NO
-            # name attribute: the GHL tracking script reads named inputs and
-            # would write file details without the image into the same field.
-            # main.js finds the input by type, not name.
-            control = ('<input type="file" id="%s-%s" data-photo-field="%s" '
+            # CD r20. Photos post with the form as files (multipart) to the
+            # Sales Brain lead endpoint; main.js shrinks them to 1600px first.
+            control = ('<input type="file" id="%s-%s" name="%s" data-photo-field="%s" '
                        'accept="image/*" multiple>'
                        '<span class="field__hint">%s</span>'
                        '<div class="field__thumbs" aria-live="polite"></div>'
-                       % (form_id, name, merge, placeholder))
+                       % (form_id, name, LEAD_FORM["photos_name"], merge, placeholder))
             rows.append('<div class="field field--wide field--file">'
                         '<label for="%s-%s">%s</label>%s</div>'
                         % (form_id, name, label, control))
@@ -425,10 +421,13 @@ def quote_form(form_id="quote-form", compact=False, preselect=None, heading=None
 
     return """<div class="quote{cls}">
   {head}
-  <!-- With JS the submit is intercepted and sent as JSON to /api/quote (see
-       assets/js/main.js). Without JS the browser posts urlencoded to the same
-       function, which answers 303 -> /thank-you/. -->
-  <form class="quote__form" id="{fid}" method="post" action="/api/quote" enctype="application/x-www-form-urlencoded" novalidate>
+  <!-- Posts to Sales Brain, which puts the lead into the CRM. With JS the same
+       FormData is sent by fetch (photos shrunk first); without JS the browser
+       posts it and the endpoint redirects to /thank-you/. -->
+  <form class="quote__form" id="{fid}" method="post" action="{action}" enctype="{enctype}">
+    <input type="hidden" name="source_page" value="{source}">
+    <input type="hidden" name="redirect" value="{redirect}">
+    <div class="quote__hp" aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden"><label for="{fid}-hp">Leave this empty</label><input type="text" id="{fid}-hp" name="{hp}" tabindex="-1" autocomplete="off" data-lpignore="true" data-1p-ignore></div>
     <div class="quote__grid">
       {rows}
     </div>
@@ -444,6 +443,8 @@ def quote_form(form_id="quote-form", compact=False, preselect=None, heading=None
     <p class="quote__error" role="alert" hidden></p>
   </form>
 </div>""".format(cls=" quote--compact" if compact else "", head=head_html, fid=form_id,
+                 action=LEAD_FORM["action"], enctype=LEAD_FORM["enctype"],
+                 redirect=LEAD_FORM["redirect"], hp=LEAD_FORM["honeypot"], source=source_page,
                  rows="\n      ".join(rows), tel=BIZ["phone_e164"],
                  phone=BIZ["phone_display"], owner=BIZ["owner"].split()[0])
 

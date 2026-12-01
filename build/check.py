@@ -9,6 +9,9 @@ import re
 import sys
 from html.parser import HTMLParser
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from data import LEAD_FORM, FORM_FIELDS  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
         "meta", "param", "source", "track", "wbr"}
@@ -179,27 +182,40 @@ for path in pages:
         if n > 1 and not key.endswith(("/logo", "/logo-icon")) and not key.endswith(".svg"):
             err(rel, "same photo used %d times on the page: …%s" % (n, key[-30:]))
 
-    # --- tracking + analytics -------------------------------------------
-    if "link.msgsndr.com/js/external-tracking.js" not in src:
-        err(rel, "missing GHL tracking script")
-    if src.count("link.msgsndr.com/js/external-tracking.js") != 1:
-        err(rel, "tracking script present %d times (expected 1)"
-            % src.count("link.msgsndr.com/js/external-tracking.js"))
+    # --- no CRM tracking script / CRM form embed (leads go via Sales Brain)
+    for bad in ("external-tracking.js", "data-tracking-id", "leadconnectorhq",
+                "msgsndr.com", "/api/quote", "form_embed", "widget/form"):
+        if bad in src:
+            err(rel, "CRM tracking / embed / old lead route present: %s" % bad)
 
     # --- map embed -------------------------------------------------------
     if rel in ("index.html", "about/index.html", "contact/index.html"):
         if "google.com/maps/embed" not in src:
             err(rel, "missing Google Map embed")
 
-    # --- forms -----------------------------------------------------------
-    for form in re.findall(r"<form\b[^>]*>", src):
-        action = re.search(r'action="([^"]+)"', form)
+    # --- forms: every quote form posts to the Sales Brain lead endpoint ---
+    for form in re.findall(r"<form\b[^>]*>.*?</form>", src, re.S):
+        tag = re.match(r"<form\b[^>]*>", form).group(0)
+        action = re.search(r'action="([^"]+)"', tag)
         if not action:
             err(rel, "form without action")
-        elif action.group(1) != "/api/quote":
-            err(rel, "form action is not /api/quote: %s" % action.group(1))
-        if 'method="post"' not in form:
-            err(rel, "form must POST to the API")
+        elif action.group(1) != LEAD_FORM["action"]:
+            err(rel, "form action is not the Sales Brain lead endpoint: %s" % action.group(1))
+        if 'method="post"' not in tag:
+            err(rel, "form must POST")
+        if 'enctype="multipart/form-data"' not in tag:
+            err(rel, "form must be multipart/form-data")
+        if "novalidate" in tag:
+            err(rel, "form must not be novalidate")
+        for need in ('name="source_page"', 'name="redirect" value="%s"' % LEAD_FORM["redirect"],
+                     'name="%s"' % LEAD_FORM["honeypot"], 'name="photos"'):
+            if need not in form:
+                err(rel, "form missing %s" % need)
+        names = re.findall(r'<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"', form)
+        want = [f[0] for f in FORM_FIELDS if f[3] != "file"]
+        missing = [n for n in want if n not in names]
+        if missing:
+            err(rel, "form missing fields: %s" % ", ".join(missing))
 
     # --- internal links --------------------------------------------------
     for attr in ("href", "src", "action"):

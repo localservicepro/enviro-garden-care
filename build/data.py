@@ -53,7 +53,23 @@ MAP_EMBED = (
     "!5e0!3m2!1sfil!2sph!4v1789265580524!5m2!1sfil!2sph"
 )
 
-TRACKING_ID = "tk_5bee5316dafc4ac09c8e0e20ec24e0e4"
+# Sales Brain's analytics block (Search Console verification, GA4 and the
+# generate_lead event on /thank-you/). Sales Brain injected it into the live
+# HTML; kept here verbatim so a rebuild never drops it.
+SB_ANALYTICS = '<!-- sales-brain:analytics -->\n<meta name="google-site-verification" content="XmK3IKPh-AP7AFxxm0T8UC8jLUklCJto3d7a25fQhy0" />\n<!-- sales-brain:ga -->\n<script async src="https://www.googletagmanager.com/gtag/js?id=G-H4JVMVMQLK"></script>\n<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag(\'js\',new Date());gtag(\'config\',\'G-H4JVMVMQLK\');</script>\n<!-- /sales-brain:ga -->\n<script>addEventListener(\'load\',function(){try{if(!/\\/(thank-?you|thanks)(\\/|$)/i.test(location.pathname)||typeof gtag!==\'function\')return;var k=\'sb-lead:\'+location.pathname+location.search;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,\'1\');gtag(\'event\',\'generate_lead\',{page_path:location.pathname});}catch(e){}});</script>\n<!-- /sales-brain:analytics -->\n'
+
+# Lead capture (inputs/lead-form.json). Every quote form posts here: Sales Brain
+# saves the lead and puts it into the client's GHL through its own connection.
+# No CRM tracking script, no CRM form embed, no direct-to-GHL function.
+LEAD_FORM = {
+    "action": "https://app.salesbrain.com.au/api/lead/aa4e0450-13ce-48f7-92cd-716867bbc596",
+    "method": "post",
+    "enctype": "multipart/form-data",
+    "redirect": SITE + "/thank-you/",
+    "honeypot": "_hp_url",
+    "photos_name": "photos",
+    "max_photos": 6,
+}
 
 # --------------------------------------------------------------------------
 # Service-area phrasing — CD r7. The client's range is Parkwood (south) to
@@ -743,10 +759,8 @@ FORM_FIELDS = [
     ("job_type", "Job Type", "{{contact.job_type}}", "select", True, None,
      ["One-off job",
       "Regular maintenance (fortnightly, three-weekly in winter)"]),
-    # CD r20: photos of the property. Files cannot travel through the tracking
-    # script — uploaded by api/quote.js into the file field {{contact.property_photo}}.
-    # The input has no name attribute (see templates.py) so the tracking script
-    # cannot write metadata-only stubs into that field.
+    # CD r20: photos of the property. Posted as files (name="photos") with the
+    # rest of the form to Sales Brain's lead endpoint (LEAD_FORM).
     ("property_photos", "Photos of the property", "{{contact.property_photo}}", "file", False,
      "Up to 6 photos of the current condition — front, back, anything overgrown. "
      "Phone photos are fine; we shrink them before sending.", None),

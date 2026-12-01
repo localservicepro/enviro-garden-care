@@ -7,8 +7,7 @@ These are development aids, not part of the deployed site.
 python3 -m http.server 8123 &
 npm i -D playwright@1.49.1
 
-node --test build/tests/quote.test.js   # api/quote.js: mocked GHL, no browser, no server needed
-node build/tests/formtest.js   # quote form: GHL fields, validation, mocked /api/quote, photos → base64 JPEG, redirect
+node build/tests/formtest.js   # quote form: validation, multipart POST to a mocked Sales Brain endpoint, photos → JPEG files, redirect, no-JS post
 node build/tests/navtest.js    # services dropdown + mobile drawer submenu
 node build/tests/shot.js       # screenshots + layout/JS error sweep
 node build/tests/gcheck.js     # gallery grid geometry
